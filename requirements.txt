@@ -1,0 +1,15 @@
+# voice-coder 背景程式（Mac 本機，Python 3.11）
+# 另外要 Homebrew：brew install espeak-ng（英文發音用）
+kokoro==0.9.4
+misaki[zh]==0.9.4
+pyworld==0.3.5
+setuptools<70  # pyworld 需要 pkg_resources
+numpy==2.4.6
+scipy==1.17.1
+soundfile==0.14.0
+sounddevice==0.5.2
+mlx-whisper==0.4.3
+opencc-python-reimplemented==0.1.7
+pywebview==6.2.1
+pyobjc-framework-ApplicationServices==13.0  # 找 Claude App 的輸入框
+pytest==9.2.0

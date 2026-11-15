@@ -1,0 +1,5 @@
+/.tools/
+/compare/*.wav
+/dist/
+/models/
+/target/

@@ -1,0 +1,30 @@
+# Python 環境、快取
+.venv/
+.venv-tts/
+__pycache__/
+.pytest_cache/
+install.log
+
+# 原生版（desktop/）編譯產物、模型、工具
+desktop/target/
+desktop/models/
+desktop/.tools/
+desktop/dist/
+desktop/compare/*.wav
+*.gguf
+*.bin
+*.onnx
+*.safetensors
+
+# 備份
+backups/
+
+# 個人資料：記憶、對話紀錄、記錄檔、自己的設定（範本見 settings.example.json）
+brain_memory.md
+brain_memory.md.*
+logs/
+settings.json
+samples/
+
+# 系統檔
+.DS_Store

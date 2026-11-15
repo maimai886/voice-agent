@@ -1,0 +1,52 @@
+[workspace]
+members = [".", "settings"]
+
+[package]
+name = "voice-agent"
+version = "0.2.0"
+edition = "2021"
+description = "voice-agent：用講的操控 Claude Code"
+
+[dependencies]
+winit = "0.30"
+raw-window-handle = "0.6"
+cpal = "0.18"
+whisper-rs = { version = "0.16", default-features = false, optional = true }
+muda = "0.21"
+global-hotkey = "0.10"
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false }
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = "0.4"
+fancy-regex = "0.20"
+zhconv = "0.4"
+hound = "3.5"
+log = "0.4"
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "wgsl"] }
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+tray-icon = "0.26"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", default-features = false, features = ["metal"], optional = true }
+objc2 = "0.6"
+block2 = "0.6"
+libc = "0.2"
+objc2-foundation = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+uiautomation = { version = "0.25", features = ["clipboard", "pattern"] }
+enigo = "0.6"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Com"] }
+
+[features]
+# whisper：聽寫（whisper.cpp）。在 Mac 上檢查 Windows 版時要關掉（cargo check --no-default-features），因為 whisper.cpp 要用 Windows 的編譯器
+default = ["whisper"]
+whisper = ["dep:whisper-rs"]
+
+[profile.release]
+strip = true
+codegen-units = 16
+lto = false
+incremental = true
+

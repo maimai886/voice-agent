@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>voice-coder</title>
+<style>
+  * { margin: 0; padding: 0; }
+  html, body { background: transparent; width: 100%; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  #orb { width: 100vw; height: 100vh; display: block; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="orb"></canvas>
+<script>
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// 每個狀態：核心色、粒子色、球半徑、轉速、形狀
+const LOOK = {
+  warming:   { core: '#94a3b8', p1: '#64748b', p2: '#94a3b8', r: 0.62, spin: 0.15, shape: 'sphere' },
+  off:       { core: '#8b95a8', p1: '#475569', p2: '#7c8aa5', r: 0.58, spin: 0.10, shape: 'sphere' },
+  listening: { core: '#bae6fd', p1: '#38bdf8', p2: '#a5b4fc', r: 0.92, spin: 0.35, shape: 'sphere' },
+  hearing:   { core: '#ccfbf1', p1: '#2dd4bf', p2: '#67e8f9', r: 0.98, spin: 0.55, shape: 'sphere' },
+  thinking:  { core: '#e9d5ff', p1: '#a78bfa', p2: '#60a5fa', r: 0.85, spin: 0.9,  shape: 'rings'  },
+  speaking:  { core: '#fef3c7', p1: '#fbbf24', p2: '#fde68a', r: 0.95, spin: 0.45, shape: 'sphere' },
+  asking:    { core: '#fce7f3', p1: '#f472b6', p2: '#c4b5fd', r: 0.9,  spin: 0.3,  shape: 'halo'   },
+  loading:   { core: '#475569', p1: '#334155', p2: '#475569', r: 0.5,  spin: 0.1,  shape: 'sphere' },
+};
+
+let st = { state: 'loading' };
+async function poll() {
+  try { st = await (await fetch('/status')).json(); } catch (e) { st = { state: 'loading' }; }
+  setTimeout(poll, 60);
+}
+
+const cv = document.getElementById('orb'), ctx = cv.getContext('2d');
+const DPR = Math.min(2, devicePixelRatio || 1);
+let W = 0, H = 0, CX = 0, CY = 0, R = 0;
+function resize() {
+  W = innerWidth; H = innerHeight; CX = W / 2; CY = H / 2; R = Math.min(W, H) * 0.23;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize);
+resize();
+
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const lerp = (a, b, k) => a + (b - a) * k;
+const mixRGB = (c, t, k) => c.map((v, i) => lerp(v, t[i], k));
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+
+// 粒子平均分布在球面上（費波那契球）
+const N = 360;
+const P = [];
+for (let i = 0; i < N; i++) {
+  const y = 1 - (i / (N - 1)) * 2, rr = Math.sqrt(1 - y * y), th = i * 2.399963;
+  P.push({
+    u: [Math.cos(th) * rr, y, Math.sin(th) * rr], pos: [0, 0, 0],
+    phase: Math.random() * Math.PI * 2, jitter: 0.6 + Math.random() * 0.8,
+    ring: i % 3, ang: Math.random() * Math.PI * 2, tone: Math.random(), size: 0.5 + Math.random() * 0.9,
+  });
+}
+
+let t = 0, level = 0, look = LOOK.off;
+let core = hex(LOOK.off.core), p1 = hex(LOOK.off.p1), p2 = hex(LOOK.off.p2);
+let radius = LOOK.off.r, spin = LOOK.off.spin, rotY = 0, rotX = 0.35;
+const mix = { sphere: 1, rings: 0, halo: 0 };
+let gaze = [0, 0], vel = [0, 0], lastMs = 0;
+let glance = [0, 0], glanceUntil = 0, glanceGap = 2, nextBlink = 3, blinkAt = -10;
+const ripples = [];
+let lastRipple = 0, prevLevel = 0;
+
+function target(p, out) {
+  // 三種形狀各算一個位置，再依比例混合：換狀態時粒子流過去
+  const s = 1 + 0.06 * Math.sin(p.phase + t * 2.2) + level * 0.38 * p.jitter * (0.6 + 0.4 * Math.sin(p.phase * 3 + t * 9));
+  const sx = p.u[0] * s, sy = p.u[1] * s, sz = p.u[2] * s;
+  const a = p.ang + t * (1.6 + p.ring * 0.35);
+  const tilt = [0.0, 1.05, -1.05][p.ring], ringR = 1.12 + 0.05 * Math.sin(p.phase + t);
+  let rx = Math.cos(a) * ringR, ry = 0, rz = Math.sin(a) * ringR;
+  [ry, rz] = [ry * Math.cos(tilt) - rz * Math.sin(tilt), ry * Math.sin(tilt) + rz * Math.cos(tilt)];
+  [rx, ry] = [rx * Math.cos(tilt * 0.7) - ry * Math.sin(tilt * 0.7), rx * Math.sin(tilt * 0.7) + ry * Math.cos(tilt * 0.7)];
+  const inner = p.tone < 0.35, ha = p.ang + t * 0.5;
+  const hr = inner ? 0.45 : 1.25 + 0.04 * Math.sin(p.phase * 5 + t * 3);
+  const hx = inner ? p.u[0] * hr : Math.cos(ha) * hr, hy = inner ? p.u[1] * hr : 0.08 * Math.sin(p.phase + t * 2), hz = inner ? p.u[2] * hr : Math.sin(ha) * hr;
+  out[0] = sx * mix.sphere + rx * mix.rings + hx * mix.halo;
+  out[1] = sy * mix.sphere + ry * mix.rings + hy * mix.halo;
+  out[2] = sz * mix.sphere + rz * mix.rings + hz * mix.halo;
+}
+
+const tmp = [0, 0, 0];
+function frame() {
+  // 載入當下視窗可能還沒排好（寬高 0），每格檢查，大小變了就重設畫布
+  if (innerWidth !== W || innerHeight !== H) resize();
+  if (!W || !H) return requestAnimationFrame(frame);
+  look = LOOK[st.state] || LOOK.off;
+  const want = st.state === 'hearing' || st.state === 'listening' ? (st.mic_level || 0) * 1.4
+             : st.state === 'speaking' ? (st.tts_level || 0) * 1.2 : 0;
+  level = lerp(level, Math.min(1, want), want > level ? 0.35 : 0.12);
+  const speed = calm ? 0.3 : 1;
+  const nowMs = performance.now(), dt = Math.min(0.05, (nowMs - (lastMs || nowMs)) / 1000) || 0.016;
+  lastMs = nowMs;
+  t += dt * speed;
+  core = mixRGB(core, hex(look.core), 0.06);
+  p1 = mixRGB(p1, hex(look.p1), 0.06);
+  p2 = mixRGB(p2, hex(look.p2), 0.06);
+  radius = lerp(radius, look.r, 0.06);
+  spin = lerp(spin, look.spin, 0.05);
+  for (const k of Object.keys(mix)) mix[k] = lerp(mix[k], look.shape === k ? 1 : 0, 0.05);
+  // 看的方向（滑鼠或關注的東西）、移動速度
+  const v = st.vel || [0, 0];
+  let g = st.look || [0, 0];
+  const idle = st.state === 'off' || st.state === 'listening' || st.state === 'warming';
+  if (idle && t > glanceUntil + glanceGap) {  // 每隔幾秒隨便看一個方向，看一下再回來
+    glance = [Math.random() * 2 - 1, Math.random() * 1.4 - 0.7];
+    glanceUntil = t + 0.6 + Math.random() * 0.9;
+    glanceGap = 2 + Math.random() * 4;
+  }
+  if (idle && t < glanceUntil) g = glance;
+  gaze = [lerp(gaze[0], g[0], 0.07), lerp(gaze[1], g[1], 0.07)];
+  // 眨眼：偶爾很快壓扁一下
+  if (t > nextBlink) { blinkAt = t; nextBlink = t + 3 + Math.random() * 5; }
+  const bp = (t - blinkAt) / 0.2;
+  const blink = bp >= 0 && bp < 1 ? 1 - 0.22 * Math.sin(Math.PI * bp) : 1;
+  // 呼吸般的上下漂浮（畫在畫面裡，可以停在半個像素，比移動視窗順）
+  const cx0 = CX + Math.sin(t * 0.7) * 2.2 + Math.sin(t * 1.9) * 0.8;
+  const cy0 = CY + Math.sin(t * 1.1) * 3.2 + Math.sin(t * 0.37) * 1.5;
+  // 移動時順著方向拉長、側邊變窄
+  const sp = Math.hypot(vel[0], vel[1]);
+  const ux = sp > 0.01 ? vel[0] / sp : 1, uy = sp > 0.01 ? vel[1] / sp : 0;
+  const stretch = 1 + Math.min(sp, 30) * 0.012;
+  const shape = (ox, oy) => {
+    const along = ox * ux + oy * uy, side = -ox * uy + oy * ux;
+    const a = along * stretch, b = side / Math.sqrt(stretch);
+    return [cx0 + a * ux - b * uy, cy0 + (a * uy + b * ux) * blink];
+  };
+  vel = [lerp(vel[0], v[0], 0.3), lerp(vel[1], v[1], 0.3)];
+  rotY += 0.01 * spin * speed;
+  rotX = lerp(rotX, (look.shape === 'halo' ? 0.28 : 0.35 + Math.sin(t * 0.3) * 0.12) + gaze[1] * 0.25, 0.05);
+
+  if (level - prevLevel > 0.08 && t - lastRipple > 0.12 && !calm) {
+    ripples.push({ r: radius * R * 0.9, a: 0.5 });
+    lastRipple = t;
+  }
+  prevLevel = level;
+
+  // 上一格慢慢淡掉，留下拖尾
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = `rgba(0,0,0,${calm ? 1 : 0.32})`;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+
+  // 核心往看的方向偏，像在盯著看
+  const ox = cx0 + gaze[0] * R * 0.18, oy = cy0 + gaze[1] * R * 0.18;
+  const pulse = radius * R * (1.0 + level * 0.28 + Math.sin(t * 2) * 0.03);
+  let gr = ctx.createRadialGradient(cx0, cy0, 0, cx0, cy0, pulse * 1.9);
+  gr.addColorStop(0, rgba(p1, 0.20 + level * 0.15));
+  gr.addColorStop(0.45, rgba(p1, 0.07));
+  gr.addColorStop(1, rgba(p1, 0));
+  ctx.fillStyle = gr;
+  ctx.fillRect(0, 0, W, H);
+
+  const cr = pulse * (0.4 + level * 0.08);
+  gr = ctx.createRadialGradient(ox, oy, 0, ox, oy, cr * 1.6);
+  gr.addColorStop(0, rgba([255, 255, 255], 0.42));
+  gr.addColorStop(0.25, rgba(core, 0.45));
+  gr.addColorStop(0.6, rgba(p2, 0.12));
+  gr.addColorStop(1, rgba(p2, 0));
+  ctx.fillStyle = gr;
+  ctx.beginPath(); ctx.arc(ox, oy, cr * 1.6, 0, Math.PI * 2); ctx.fill();
+
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const w = ripples[i];
+    w.r += 1.4; w.a *= 0.94;
+    ctx.strokeStyle = rgba(p2, w.a);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx0, cy0, w.r, 0, Math.PI * 2); ctx.stroke();
+    if (w.a < 0.02) ripples.splice(i, 1);
+  }
+
+  // 粒子：轉、透視投影；移動時後面的粒子跟不上，拉出尾巴
+  const cy = Math.cos(rotY + gaze[0] * 0.4), sy = Math.sin(rotY + gaze[0] * 0.4), cx = Math.cos(rotX), sx = Math.sin(rotX);
+  const scale = radius * R;
+  for (const p of P) {
+    target(p, tmp);
+    p.pos[0] = lerp(p.pos[0], tmp[0], 0.09);
+    p.pos[1] = lerp(p.pos[1], tmp[1], 0.09);
+    p.pos[2] = lerp(p.pos[2], tmp[2], 0.09);
+    let [x, y, z] = p.pos;
+    [x, z] = [x * cy - z * sy, x * sy + z * cy];
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    const persp = 2.6 / (2.6 - z);
+    const depth = (z + 1.3) / 2.6;
+    const lag = 1.6 * (0.3 + (1 - depth) * 0.7) * p.jitter;
+    const [qx, qy] = shape(x * scale * persp, y * scale * persp);
+    const px = qx - vel[0] * lag, py = qy - vel[1] * lag;
+    const alpha = 0.18 + depth * 0.75;
+    const size = p.size * persp * (0.75 + level * 0.45);
+    const c = p.tone < 0.5 ? p1 : p2;
+    ctx.fillStyle = rgba(c, alpha * 0.22);
+    ctx.beginPath(); ctx.arc(px, py, size * 1.9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = rgba(mixRGB(c, [255, 255, 255], 0.5), alpha);
+    ctx.beginPath(); ctx.arc(px, py, size * 0.6, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  requestAnimationFrame(frame);
+}
+
+cv.addEventListener('click', () => fetch('/toggle', { method: 'POST', body: '{}' }));
+cv.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (window.pywebview && window.pywebview.api) window.pywebview.api.menu();
+});
+poll();
+frame();
+</script>
+</body>
+</html>

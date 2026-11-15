@@ -1,0 +1,16 @@
+{
+  "target": "app",
+  "follow": true,
+  "voice": "qwen:E",
+  "wake": true,
+  "brain": true,
+  "brain_model": "haiku",
+  "summarize": true,
+  "hotkey": {
+    "key": 9,
+    "mods": 786432
+  },
+  "hold": false,
+  "barge": true,
+  "fast_asr": true
+}
